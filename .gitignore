@@ -1,0 +1,16 @@
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.DS_Store
+client_secret*.json
+credentials*.json
+token*.json
+*-state/
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+*.eml
+*.csv
+*.tmp
