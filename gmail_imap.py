@@ -1,6 +1,7 @@
-"""Read-only Gmail IMAP monitoring with offline scoring and local history."""
+"""Gmail IMAP monitoring with offline scoring, high-risk flags, and CSV history."""
 import argparse
 from contextlib import closing
+import csv
 from datetime import datetime, timezone
 from email.utils import format_datetime
 import getpass
@@ -15,11 +16,31 @@ import time
 import scanner
 
 
+CSV_HEADERS = ("Timestamp", "Sender", "Subject", "Risk Score", "Risk Indicators")
+
+
 def require_ok(result):
     status, data = result
     if status != "OK":
         raise RuntimeError("Gmail IMAP operation failed")
     return data
+
+
+def csv_cell(value):
+    if isinstance(value, str) and (value.startswith(("\t", "\r", "\n"))
+                                  or value.lstrip().startswith(("=", "+", "-", "@", "＝", "＋", "－", "＠"))):
+        return "'" + value
+    return value
+
+
+def write_log(db, path):
+    temporary = path.with_suffix(".tmp")
+    with temporary.open("w", encoding="utf-8-sig", newline="") as file:
+        writer = csv.writer(file)
+        writer.writerow(CSV_HEADERS)
+        for (report,) in db.execute("SELECT report FROM messages WHERE report IS NOT NULL ORDER BY rowid"):
+            writer.writerow([csv_cell(value) for value in json.loads(report)])
+    temporary.replace(path)
 
 
 def poll(db, account, password, model, state):
@@ -39,7 +60,7 @@ def poll(db, account, password, model, state):
                 reason = "Gmail returned an account-access alert"
             raise ValueError(reason + ". Check that the app password belongs to the entered email address.") from None
         print("Gmail sign-in succeeded. Opening inbox.", flush=True)
-        require_ok(mailbox.select("INBOX", readonly=True))
+        require_ok(mailbox.select("INBOX"))
         validity = mailbox.response("UIDVALIDITY")[1][0].decode("ascii")
         if not validity.isdigit():
             raise RuntimeError("Missing Gmail UIDVALIDITY")
@@ -79,19 +100,23 @@ def poll(db, account, password, model, state):
                     with db:
                         db.execute("UPDATE messages SET report=? WHERE validity=? AND uid=?",
                                    (report, validity, uid))
-                print("High-risk assessment saved.", flush=True)
+                # Both additive updates are safe to retry after a partial failure.
+                require_ok(mailbox.uid("STORE", uid, "+FLAGS.SILENT", "(\\Flagged)"))
+                require_ok(mailbox.uid("STORE", uid, "+X-GM-LABELS.SILENT",
+                                       '("Security Scanner - High Risk")'))
                 with db:
                     db.execute("UPDATE messages SET done=1 WHERE validity=? AND uid=?",
                                (validity, uid))
             except Exception as error:
                 failures += 1
                 print(f"Email queued for retry ({type(error).__name__}).", flush=True)
+        write_log(db, state / "risk-log.csv")
         print(f"Scan finished. Pending failures: {failures}.", flush=True)
         return failures
 
 
 def main():
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description="Scan Gmail with offline rules, star and label high-risk messages, and export a local CSV.")
     parser.add_argument("--account")
     parser.add_argument("--watch", action="store_true")
     parser.add_argument("--model", choices=("rules",), default="rules")
