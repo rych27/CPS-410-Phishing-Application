@@ -1,8 +1,8 @@
 # CPS-410 Email Security Scanner
 
 A senior design capstone that scores saved email and optionally monitors Gmail.
-Scoring uses transparent rules on your computer. The scanner does not open
-links or send email. No Ollama or external scoring service is required.
+Scoring uses fixed rules and point values on your computer. The scanner does
+not open links or send email.
 
 ## Try it without Gmail
 
