@@ -174,6 +174,8 @@ def main():
     parser.add_argument("--state", type=Path, default=Path("gmail-imap-state"))
     parser.add_argument("--test-notification", action="store_true",
                         help="Show a sample macOS alert without connecting to Gmail")
+    parser.add_argument("--password-stdin", action="store_true",
+                        help="Read one app password from the desktop launcher's stdin pipe")
     args = parser.parse_args()
     if args.test_notification:
         if sys.platform != "darwin":
@@ -187,7 +189,16 @@ def main():
     if not args.account:
         parser.error("--account is required for Gmail monitoring")
     account = args.account.strip().lower()
-    password = getpass.getpass("Gmail app password (hidden): ").strip().replace(" ", "")
+    if args.password_stdin:
+        if sys.stdin.isatty():
+            parser.error("--password-stdin requires piped input; use the hidden prompt instead")
+        secret = sys.stdin.readline(257)
+        if len(secret) > 256:
+            parser.error("App password input is too long")
+    else:
+        secret = getpass.getpass("Gmail app password (hidden): ")
+    password = secret.strip().replace(" ", "")
+    del secret
     if not password:
         raise ValueError("App password is required")
     os.umask(0o077)
