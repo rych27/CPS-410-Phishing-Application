@@ -11,6 +11,8 @@ import os
 from pathlib import Path
 import sqlite3
 import ssl
+import subprocess
+import sys
 import time
 
 import scanner
@@ -43,7 +45,54 @@ def write_log(db, path):
     temporary.replace(path)
 
 
+def desktop_notification(score, *, sample=False):
+    """Send a generic alert without putting email details on the lock screen."""
+    level = "Critical" if score >= 81 else "High"
+    title = "Email scanner test" if sample else f"{level}-risk email detected"
+    script = (
+        'on run argv\n'
+        'display notification (item 2 of argv) with title (item 1 of argv)\n'
+        'end run'
+    )
+    subprocess.run(
+        ["/usr/bin/osascript", "-e", script, title, f"Risk score {score}/100"],
+        check=True, capture_output=True, timeout=10,
+    )
+
+
+def initialize_notifications(db):
+    with db:
+        exists = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='notifications'"
+        ).fetchone()
+        db.execute("""CREATE TABLE IF NOT EXISTS notifications (
+            validity TEXT NOT NULL, uid TEXT NOT NULL, PRIMARY KEY (validity, uid)
+        )""")
+        if not exists:
+            # Do not alert on detections already logged before this upgrade.
+            db.execute("""INSERT OR IGNORE INTO notifications
+                SELECT validity, uid FROM messages WHERE report IS NOT NULL""")
+
+
+def notify_detections(db, validity):
+    rows = db.execute("""SELECT m.uid, m.report FROM messages m
+        LEFT JOIN notifications n ON m.validity=n.validity AND m.uid=n.uid
+        WHERE m.validity=? AND m.report IS NOT NULL AND n.uid IS NULL
+        ORDER BY m.rowid""", (validity,)).fetchall()
+    for uid, report in rows:
+        try:
+            desktop_notification(json.loads(report)[3])
+        except (OSError, subprocess.SubprocessError):
+            print("Desktop notification failed. Will retry on the next scan.", flush=True)
+            break
+        with db:
+            db.execute("INSERT OR IGNORE INTO notifications VALUES (?, ?)", (validity, uid))
+
+
 def poll(db, account, password, model, state):
+    on_mac = sys.platform == "darwin"
+    if on_mac:
+        initialize_notifications(db)
     started = int(time.time())
     with imaplib.IMAP4_SSL("imap.gmail.com", ssl_context=ssl.create_default_context(),
                           timeout=60) as mailbox:
@@ -111,6 +160,8 @@ def poll(db, account, password, model, state):
                 failures += 1
                 print(f"Email queued for retry ({type(error).__name__}).", flush=True)
         write_log(db, state / "risk-log.csv")
+        if on_mac:
+            notify_detections(db, validity)
         print(f"Scan finished. Pending failures: {failures}.", flush=True)
         return failures
 
@@ -121,7 +172,18 @@ def main():
     parser.add_argument("--watch", action="store_true")
     parser.add_argument("--model", choices=("rules",), default="rules")
     parser.add_argument("--state", type=Path, default=Path("gmail-imap-state"))
+    parser.add_argument("--test-notification", action="store_true",
+                        help="Show a sample macOS alert without connecting to Gmail")
     args = parser.parse_args()
+    if args.test_notification:
+        if sys.platform != "darwin":
+            parser.error("Desktop notifications are available only on macOS")
+        try:
+            desktop_notification(75, sample=True)
+        except (OSError, subprocess.SubprocessError):
+            parser.exit(1, "Could not request a macOS notification.\n")
+        print("Requested a sample alert. Check macOS Notification Center.")
+        return 0
     if not args.account:
         parser.error("--account is required for Gmail monitoring")
     account = args.account.strip().lower()
