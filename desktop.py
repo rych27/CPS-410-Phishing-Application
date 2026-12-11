@@ -7,9 +7,20 @@ import subprocess
 import sys
 import threading
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, font, messagebox, ttk
 
 ROOT = Path(__file__).resolve().parent
+
+BACKGROUND = "#eef3f7"
+CARD = "#ffffff"
+INK = "#142639"
+MUTED = "#4e6275"
+BORDER = "#d7e1e9"
+NAVY = "#152f47"
+TEAL = "#08766b"
+TEAL_DARK = "#055a52"
+EMPTY = "No detections to show. Messages scoring 61 or higher will appear here."
+SELECT = "Select a message to see what triggered its score."
 
 
 def scanner_command(account, state, watch):
@@ -31,6 +42,54 @@ def read_detections(path):
     return list(reversed(rows))
 
 
+
+def dashboard_styles(root):
+    style = ttk.Style(root)
+    # The built-in clam theme supports our colors on macOS as well as Linux.
+    style.theme_use("clam")
+    base = font.nametofont("TkDefaultFont", root=root)
+    family = base.actual("family")
+    mono = font.nametofont("TkFixedFont", root=root).actual("family")
+    style.configure(".", font=(family, 11), foreground=INK, background=CARD)
+    style.configure("Canvas.TFrame", background=BACKGROUND)
+    style.configure("Hero.TFrame", background=NAVY)
+    style.configure("Card.TFrame", background=CARD, bordercolor=BORDER, relief="solid", borderwidth=1)
+    style.configure("HeroTitle.TLabel", background=NAVY, foreground="#ffffff", font=(family, 24, "bold"))
+    style.configure("HeroCopy.TLabel", background=NAVY, foreground="#d3e4f0", font=(family, 11))
+    style.configure("HeroTag.TLabel", background="#234863", foreground="#e3f4ff",
+                    font=(family, 9, "bold"), padding=(11, 6))
+    style.configure("Section.TLabel", font=(family, 14, "bold"), foreground=INK)
+    style.configure("Field.TLabel", font=(family, 10, "bold"), foreground=INK)
+    style.configure("Muted.TLabel", foreground=MUTED)
+    style.configure("Count.TLabel", background="#e1f4f0", foreground=TEAL_DARK,
+                    font=(family, 10, "bold"), padding=(10, 4))
+    style.configure("Status.TLabel", background="#edf3f8", foreground=NAVY,
+                    font=(family, 10, "bold"), padding=(11, 6))
+    style.configure("Footer.TLabel", background=BACKGROUND, foreground=MUTED, font=(family, 9))
+    style.configure("TEntry", fieldbackground=CARD, foreground=INK, padding=(8, 5),
+                    bordercolor=BORDER, lightcolor=CARD, darkcolor=CARD)
+    style.map("TEntry", bordercolor=[("focus", TEAL)], fieldbackground=[("disabled", "#edf1f4")])
+    style.configure("TButton", padding=(11, 5), background="#f1f5f8", foreground=INK,
+                    bordercolor=BORDER, lightcolor="#f1f5f8", darkcolor="#f1f5f8")
+    style.map("TButton", background=[("active", "#e2edf4"), ("disabled", "#f3f5f7")],
+              foreground=[("disabled", "#718294")], bordercolor=[("focus", TEAL)])
+    style.configure("Primary.TButton", background=TEAL, foreground="#ffffff", bordercolor=TEAL,
+                    font=(family, 11, "bold"), padding=(15, 6), lightcolor=TEAL, darkcolor=TEAL)
+    style.map("Primary.TButton", background=[("disabled", "#edf2f4"), ("active", TEAL_DARK)],
+              foreground=[("disabled", "#62788a")], bordercolor=[("focus", NAVY)])
+    style.configure("Treeview", background=CARD, fieldbackground=CARD, foreground=INK,
+                    bordercolor=BORDER, rowheight=28)
+    style.configure("Treeview.Heading", background="#eaf1f6", foreground=NAVY,
+                    font=(family, 10, "bold"), padding=(8, 6), relief="flat")
+    style.map("Treeview", background=[("selected", "#cfece7")], foreground=[("selected", INK)])
+    return family, mono
+
+
+def risk_score(value):
+    value = value or ""
+    return int(value) if value.isascii() and value.isdecimal() and len(value) <= 3 else None
+
+
 class ScannerWindow:
     def __init__(self, root):
         self.root = root
@@ -40,94 +99,140 @@ class ScannerWindow:
         self.closing = False
         self.report_signature = None
         self.detections = []
-        root.title("Email Security Scanner")
-        root.geometry("1100x820")
-        root.minsize(860, 680)
-        root.protocol("WM_DELETE_WINDOW", self.close)
-        style = ttk.Style(root)
-        style.configure("TLabel", font=("Inter", 12))
-        style.configure("Title.TLabel", font=("Inter", 22, "bold"))
-        style.configure("Treeview", rowheight=28, font=("Inter", 11))
-        style.configure("Treeview.Heading", font=("Inter", 11, "bold"))
-        frame = ttk.Frame(root, padding=24)
-        frame.pack(fill="both", expand=True)
-        frame.columnconfigure(1, weight=1)
 
-        ttk.Label(frame, text="Email Security Scanner", style="Title.TLabel").grid(
-            row=0, column=0, columnspan=3, sticky="w", pady=(0, 5))
-        ttk.Label(frame, text="Local Gmail monitoring · Alerts for risk scores of 61 and above").grid(
-            row=1, column=0, columnspan=3, sticky="w", pady=(0, 18))
+        root.title("Email Security Scanner")
+        root.geometry("1080x820")
+        root.minsize(800, 700)
+        root.protocol("WM_DELETE_WINDOW", self.close)
+        root.configure(background=BACKGROUND)
+        family, mono = dashboard_styles(root)
+
+        frame = ttk.Frame(root, padding=(18, 14), style="Canvas.TFrame")
+        frame.pack(fill="both", expand=True)
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(2, weight=1)
+
+        hero = ttk.Frame(frame, padding=(18, 12), style="Hero.TFrame")
+        hero.grid(row=0, column=0, sticky="ew", pady=(0, 10))
+        hero.columnconfigure(0, weight=1)
+        ttk.Label(hero, text="Email Security Scanner", style="HeroTitle.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(hero, text="Review suspicious Gmail messages and see which rules flagged them.",
+                  style="HeroCopy.TLabel").grid(row=1, column=0, sticky="w", pady=(3, 0))
+        ttk.Label(hero, text="LOCAL SCORING", style="HeroTag.TLabel").grid(
+            row=0, column=1, rowspan=2, sticky="e", padx=(10, 0))
+
         self.account = tk.StringVar(value="")
         self.password = tk.StringVar()
         self.state = tk.StringVar(value=str(ROOT / "gmail-rules-state"))
         self.watch = tk.BooleanVar(value=True)
         self.status = tk.StringVar(value="Ready")
+        self.visible_count = tk.StringVar(value="0 shown")
+        self.details = tk.StringVar(value=EMPTY)
         self.fields = []
-        for row, label, variable in (
-            (2, "Gmail address", self.account),
-            (3, "App password", self.password),
+
+        setup = ttk.Frame(frame, style="Card.TFrame", padding=(14, 10))
+        setup.grid(row=1, column=0, sticky="ew", pady=(0, 10))
+        setup.columnconfigure(1, weight=1, uniform="setup")
+        setup.columnconfigure(3, weight=1, uniform="setup")
+        ttk.Label(setup, text="Scan setup", style="Section.TLabel").grid(
+            row=0, column=0, columnspan=5, sticky="w", pady=(0, 4))
+        for column, label, variable in (
+            (0, "Gmail address", self.account),
+            (2, "App password", self.password),
         ):
-            ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", padx=(0, 20), pady=6)
-            entry = ttk.Entry(frame, textvariable=variable, show="•" if row == 3 else "")
-            entry.grid(row=row, column=1, columnspan=2, sticky="ew", pady=6)
+            ttk.Label(setup, text=label, style="Field.TLabel").grid(
+                row=1, column=column, sticky="w", padx=(0, 9))
+            entry = ttk.Entry(setup, textvariable=variable, show="•" if column == 2 else "", width=16)
+            entry.grid(row=1, column=column + 1, columnspan=2 if column == 2 else 1,
+                       sticky="ew", padx=(0, 14 if column == 0 else 0))
             self.fields.append(entry)
-        ttk.Label(frame, text="Scoring engine").grid(row=4, column=0, sticky="w", pady=6)
-        ttk.Label(frame, text="Offline rules").grid(row=4, column=1, sticky="w", pady=6)
-        ttk.Label(frame, text="History folder").grid(row=5, column=0, sticky="w", pady=6)
-        state = ttk.Entry(frame, textvariable=self.state)
-        state.grid(row=5, column=1, sticky="ew", pady=6)
+
+        ttk.Label(setup, text="History folder", style="Field.TLabel").grid(
+            row=2, column=0, sticky="w", padx=(0, 9), pady=(5, 0))
+        state = ttk.Entry(setup, textvariable=self.state, width=16)
+        state.grid(row=2, column=1, columnspan=3, sticky="ew", pady=(5, 0))
         self.fields.append(state)
-        self.browse_button = ttk.Button(frame, text="Choose…", command=self.browse)
-        self.browse_button.grid(row=5, column=2, padx=(8, 0))
+        self.browse_button = ttk.Button(setup, text="Choose…", command=self.browse)
+        self.browse_button.grid(row=2, column=4, sticky="ew", padx=(8, 0), pady=(5, 0))
         self.fields.append(self.browse_button)
-        watch = ttk.Checkbutton(frame, text="Keep scanning every 15 minutes",
-                                variable=self.watch)
-        watch.grid(row=6, column=1, sticky="w", pady=(4, 12))
-        self.fields.append(watch)
-        actions = ttk.Frame(frame)
-        actions.grid(row=7, column=0, columnspan=3, sticky="ew", pady=(0, 18))
-        self.start_button = ttk.Button(actions, text="Start scanning", command=self.start)
+
+        actions = ttk.Frame(setup)
+        actions.grid(row=3, column=0, columnspan=5, sticky="ew", pady=(7, 0))
+        self.start_button = ttk.Button(actions, text="Start scanning", command=self.start, style="Primary.TButton")
         self.start_button.pack(side="left")
         self.stop_button = ttk.Button(actions, text="Stop", command=self.stop, state="disabled")
-        self.stop_button.pack(side="left", padx=8)
-        ttk.Label(actions, textvariable=self.status).pack(side="left", padx=12)
+        self.stop_button.pack(side="left", padx=(7, 10))
+        ttk.Label(actions, textvariable=self.status, style="Status.TLabel").pack(side="left")
+        watch = ttk.Checkbutton(actions, text="Repeat every 15 minutes", variable=self.watch)
+        watch.pack(side="right")
+        self.fields.append(watch)
 
-        ttk.Label(frame, text="High-risk detections", font=("Inter", 14, "bold")).grid(
-            row=8, column=0, columnspan=3, sticky="w", pady=(0, 8))
-        holder = ttk.Frame(frame)
-        holder.grid(row=9, column=0, columnspan=3, sticky="nsew")
-        holder.columnconfigure(0, weight=1)
-        holder.rowconfigure(0, weight=1)
-        self.table = ttk.Treeview(holder, columns=("time", "sender", "subject", "score"),
-                                  show="headings", height=7)
-        for key, title, width in (("time", "Detected at UTC", 180), ("sender", "Sender", 230),
-                                   ("subject", "Subject", 380), ("score", "Risk", 60)):
-            self.table.heading(key, text=title)
-            self.table.column(key, width=width, minwidth=50, anchor="w", stretch=key != "score")
-        self.table.grid(row=0, column=0, sticky="nsew")
-        scrollbar = ttk.Scrollbar(holder, orient="vertical", command=self.table.yview)
-        scrollbar.grid(row=0, column=1, sticky="ns")
+        table_card = ttk.Frame(frame, style="Card.TFrame", padding=(14, 10))
+        table_card.grid(row=2, column=0, sticky="nsew", pady=(0, 10))
+        table_card.rowconfigure(2, weight=1)
+        table_card.columnconfigure(0, weight=1)
+        ttk.Label(table_card, text="High-risk detections", style="Section.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(table_card, textvariable=self.visible_count, style="Count.TLabel").grid(row=0, column=1, sticky="e")
+        ttk.Label(table_card, text="High  61–80    ·    Critical  81–100    ·    Latest 200 records",
+                  style="Muted.TLabel").grid(row=1, column=0, columnspan=2, sticky="w", pady=(3, 7))
+
+        self.table = ttk.Treeview(table_card, columns=("time", "sender", "subject", "score"),
+                                  show="headings", height=4)
+        for key, title, width, minimum in (("time", "Detected at (UTC)", 196, 130),
+                                          ("sender", "Sender", 220, 120),
+                                          ("subject", "Subject", 330, 140),
+                                          ("score", "Risk", 114, 86)):
+            anchor = "center" if key == "score" else "w"
+            self.table.heading(key, text=title, anchor=anchor)
+            self.table.column(key, width=width, minwidth=minimum, anchor=anchor,
+                              stretch=key in ("subject", "sender"))
+        self.table.grid(row=2, column=0, sticky="nsew")
+        scrollbar = ttk.Scrollbar(table_card, orient="vertical", command=self.table.yview)
+        scrollbar.grid(row=2, column=1, sticky="ns")
         self.table.configure(yscrollcommand=scrollbar.set)
         self.table.bind("<<TreeviewSelect>>", self.show_indicators)
-        self.table.tag_configure("critical", foreground="#a12720")
-        frame.rowconfigure(9, weight=1)
+        self.table.tag_configure("alternate", background="#f2f6f9")
+        self.table.tag_configure("high", foreground="#724718")
+        self.table.tag_configure("critical", foreground="#9d312e")
+        self.empty_table = ttk.Label(table_card, text=EMPTY, style="Muted.TLabel", padding=9)
 
-        self.details = tk.StringVar(value="Select an email to see its risk indicators. Showing the latest 200 detections.")
-        ttk.Label(frame, textvariable=self.details, wraplength=980).grid(
-            row=10, column=0, columnspan=3, sticky="w", pady=(8, 12))
-        ttk.Label(frame, text="Scan activity", font=("Inter", 14, "bold")).grid(
-            row=11, column=0, columnspan=3, sticky="w", pady=(0, 6))
-        self.activity = tk.Text(
-            frame, height=6, wrap="word", font=("Courier", 13),
-            state="disabled", background="#f5f6f8", foreground="#17212b",
-            insertbackground="#17212b", selectbackground="#245a86",
-            selectforeground="#ffffff", padx=10, pady=8, relief="flat",
-        )
-        self.activity.grid(row=12, column=0, columnspan=3, sticky="ew")
-        ttk.Label(frame, text="Scoring runs locally. Gmail access requires internet. Keep your computer awake while scanning.",
-                  wraplength=980).grid(row=13, column=0, columnspan=3, sticky="w", pady=(10, 0))
+        lower = ttk.Frame(frame, style="Canvas.TFrame")
+        lower.grid(row=3, column=0, sticky="ew", pady=(0, 7))
+        lower.columnconfigure((0, 1), weight=1, uniform="panels")
+        for column, title in ((0, "Why it was flagged"), (1, "Scan activity")):
+            pane = ttk.Frame(lower, style="Card.TFrame", padding=(12, 8))
+            pane.grid(row=0, column=column, sticky="nsew",
+                      padx=(0, 5) if column == 0 else (5, 0))
+            pane.columnconfigure(0, weight=1)
+            ttk.Label(pane, text=title, style="Section.TLabel").grid(
+                row=0, column=0, columnspan=2, sticky="w", pady=(0, 5))
+            body = tk.Text(pane, height=4, width=32, wrap="word", state="disabled",
+                           font=(family if column == 0 else mono, 10),
+                           background="#f1f6fa", foreground=INK, selectbackground="#cfece7",
+                           selectforeground=INK, padx=8, pady=6, borderwidth=0, relief="flat",
+                           highlightthickness=1, highlightcolor=TEAL, highlightbackground=BORDER)
+            body.grid(row=1, column=0, sticky="ew")
+            scroll = ttk.Scrollbar(pane, orient="vertical", command=body.yview)
+            scroll.grid(row=1, column=1, sticky="ns")
+            body.configure(yscrollcommand=scroll.set)
+            if column == 0:
+                self.details_body = body
+            else:
+                self.activity = body
+        self.details.trace_add("write", self.render_details)
+        self.render_details()
+        self.append_activity("Ready to scan. Activity will appear here.")
+
+        ttk.Label(frame, text="Scoring stays on this Mac. Gmail needs an internet connection.",
+                  style="Footer.TLabel").grid(row=4, column=0, sticky="w")
         self.refresh_report()
         self.root.after(200, self.tick)
+
+    def render_details(self, *_):
+        self.details_body.configure(state="normal")
+        self.details_body.delete("1.0", "end")
+        self.details_body.insert("1.0", self.details.get())
+        self.details_body.configure(state="disabled")
 
     def browse(self):
         folder = filedialog.askdirectory(initialdir=ROOT)
@@ -219,24 +324,42 @@ class ScannerWindow:
             rows = read_detections(path)
         except (OSError, csv.Error, UnicodeError):
             return
+        # Keep the selection while the most recent CSV is refreshed.
         selected = self.table.selection()
+        previous = self.detections[int(selected[0])] if selected else None
         self.table.delete(*self.table.get_children())
         self.detections = rows
+        selected_id = None
         for i, row in enumerate(rows):
-            score = row.get("Risk Score", "")
+            score = risk_score(row.get("Risk Score"))
+            level = "critical" if score is not None and score >= 81 else "high"
+            label = f"{score} · {level.title()}" if score is not None else "—"
+            tags = (level, "alternate") if i % 2 else (level,)
             self.table.insert("", "end", iid=str(i), values=(
                 row.get("Timestamp", ""), row.get("Sender", ""),
-                row.get("Subject", ""), score,
-            ), tags=("critical",) if score.isascii() and score.isdecimal() and len(score) <= 3 and int(score) >= 81 else ())
+                row.get("Subject", ""), label,
+            ), tags=tags)
+            if previous is not None and row == previous and selected_id is None:
+                selected_id = str(i)
         self.report_signature = signature
-        if selected:
-            self.details.set("Select an email to see its risk indicators.")
+        self.visible_count.set(f"{len(rows)} shown")
+        if rows:
+            self.empty_table.place_forget()
+        else:
+            self.empty_table.place(relx=0.5, rely=0.45, anchor="center", in_=self.table)
+        if selected_id is not None:
+            self.table.selection_set(selected_id)
+            self.show_indicators()
+        else:
+            self.details.set(SELECT if rows else EMPTY)
 
     def show_indicators(self, event=None):
         selected = self.table.selection()
-        if selected:
-            row = self.detections[int(selected[0])]
-            self.details.set(row.get("Risk Indicators", "")[:900] or "No indicators recorded.")
+        if not selected:
+            self.details.set(SELECT if self.detections else EMPTY)
+            return
+        row = self.detections[int(selected[0])]
+        self.details.set(row.get("Risk Indicators", "") or "No indicators recorded.")
 
     def tick(self):
         try:
